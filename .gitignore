@@ -1,0 +1,4 @@
+.idea/
+.vscode/
+bin
+k8s-device-plugin

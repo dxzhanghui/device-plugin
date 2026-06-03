@@ -1,0 +1,149 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: orionx-meta
+  namespace: orion
+data:
+  device.json: |-
+    [
+      {
+        "device_type":"GPU",
+        "native_count": "nvidia.com/gpu",
+        "orionx_count": "virtaitech.com/gpu",
+        "orionx_mem": "virtaitech.com/gmem",
+        "orionx_ratio": "virtaitech.com/ratio",
+        "gmem_unit": 1,
+        "ratio_unit": 1
+      },
+       {
+        "device_type":"GPU",
+        "native_count": "nvidia.com/mig-1g.6gb",
+      },
+      {
+        "device_type":"MLU",
+        "native_count": "cambricon.com/mlu",
+        "orionx_count": "virtaitech.com/mlu",
+        "orionx_mem": "virtaitech.com/mlu-mem",
+        "orionx_ratio": "virtaitech.com/mlu-ratio",
+        "gmem_unit": 1024,
+        "ratio_unit": 1
+      },
+      {
+        "device_type":"DCU",
+        "native_count": "hygon.com/dcu",
+        "orionx_count": "virtaitech.com/dcu",
+        "orionx_mem": "virtaitech.com/dcu-mem",
+        "orionx_ratio": "virtaitech.com/dcu-ratio",
+        "gmem_unit": 1024,
+        "ratio_unit": 1
+      },
+      {
+        "device_type":"NPU",
+        "native_count": "huawei.com/npu",
+        "orionx_count": "virtaitech.com/npu",
+        "orionx_mem": "",
+        "orionx_ratio": "",
+        "gmem_unit": 0,
+        "ratio_unit": 1
+      },
+      {
+        "device_type":"DENGLIN_GPU",
+        "native_count": "denglinai.com/gpu",
+        "orionx_count": "virtaitech.com/denglin-gpu",
+        "orionx_mem": "virtaitech.com/denglin-gpu-mem",
+        "orionx_ratio": "virtaitech.com/denglin-gpu-ratio",
+        "gmem_unit": 1,
+        "ratio_unit": 1
+      },
+      {
+        "device_type":"ILUVATAR_GPU",
+        "native_count": "iluvatar.com/gpu",
+        "orionx_count": "virtaitech.com/iluvatar-gpu",
+        "orionx_mem": "virtaitech.com/iluvatar-gpu-mem",
+        "orionx_ratio": "virtaitech.com/iluvatar-gpu-ratio",
+        "gmem_unit": 1,
+        "ratio_unit": 1
+      },
+      {
+        "device_type":"GCU",
+        "native_count": "enflame.com/gcu",
+        "orionx_count": "virtaitech.com/gcu",
+        "orionx_mem": "virtaitech.com/gcu-mem",
+        "orionx_ratio": "virtaitech.com/gcu-ratio",
+        "gmem_unit": 1,
+        "ratio_unit": 1
+      }
+    ]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: orionx-k8s-device-plugin
+  namespace: orionx
+spec:
+  selector:
+    matchLabels:
+      name: orionx-k8s-device-plugin
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      annotations:
+        scheduler.alpha.kubernetes.io/critical-pod: ""
+      labels:
+        name: orionx-k8s-device-plugin
+    spec:
+      tolerations:
+        # This toleration is deprecated. Kept here for backward compatibility
+        # See https://kubernetes.io/docs/tasks/administer-cluster/guaranteed-scheduling-critical-addon-pods/
+        - key: CriticalAddonsOnly
+          operator: Exists
+        - key: node-role.kubernetes.io/master
+          effect: NoSchedule
+      # Mark this pod as a critical add-on; when enabled, the critical add-on
+      # scheduler reserves resources for critical add-on pods so that they can
+      # be rescheduled after a failure.
+      # See https://kubernetes.io/docs/tasks/administer-cluster/guaranteed-scheduling-critical-addon-pods/
+      priorityClassName: "system-node-critical"
+      containers:
+        - name: orion-plugin-ctr
+          image: hub.virtaitech.com/virtaitech/k8s-device-plugin
+          env:
+            - name: ORION_CONTROLLER
+              value: "orionx-controller.orionx.svc.cluster.local:9123"
+            - name: ORION_CONTROLLER_TOKEN
+              value: "abcd"
+            - name: DP_DISABLE_HEALTHCHECKS # disable nvidia healthchecks for xid error 13
+              value: all
+            - name: ORION_ENV
+              value: '{"ORION_CONTROLLER":"orionx-controller.orionx:9123","LD_LIBRARY_PATH":"/usr/lib/orion"}'
+            - name: ORION_MNT_PATH
+              value: '{"/var/tmp/orion/comm":"/var/tmp/orion/comm:rw"}'
+            - name: OPT_UNAME
+              value: "ORION"
+            - name: ORION_HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: MY_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: device-plugin
+              mountPath: /var/lib/kubelet/device-plugins
+            - mountPath: /etc/orion/k8s-device-plugin
+              name: device-meta
+              readOnly: true
+      volumes:
+        - name: device-plugin
+          hostPath:
+            path: /var/lib/kubelet/device-plugins
+        - configMap:
+            defaultMode: 448
+            name: orionx-meta
+          name: device-meta
